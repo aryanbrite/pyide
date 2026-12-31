@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { dirName, extOf, baseName } from '../lib/paths.js';
+import { extOf, baseName } from '../lib/paths.js';
 
 const DOT_CLASS = {
   py: 'py',
@@ -13,6 +13,23 @@ const DOT_CLASS = {
   cfg: 'toml',
   ini: 'toml',
 };
+
+/** Build one nested tree from the flat path list: no duplicate rows, no slashes in names. */
+function buildTree(paths) {
+  const root = { dirs: new Map(), files: [] };
+  for (const path of paths) {
+    const parts = path.split('/').filter(Boolean);
+    if (!parts.length) continue;
+    let node = root;
+    for (let i = 0; i < parts.length - 1; i += 1) {
+      const name = parts[i];
+      if (!node.dirs.has(name)) node.dirs.set(name, { dirs: new Map(), files: [] });
+      node = node.dirs.get(name);
+    }
+    node.files.push({ path, name: parts[parts.length - 1] });
+  }
+  return root;
+}
 
 function FileRow({ path, depth, active, modified, onOpen, onDelete, onRename }) {
   const [renaming, setRenaming] = useState(false);
@@ -90,6 +107,40 @@ function FileRow({ path, depth, active, modified, onOpen, onDelete, onRename }) 
   );
 }
 
+function DirRows({ node, prefix, depth, closed, toggle, children }) {
+  const dirs = [...node.dirs.entries()].sort(([a], [b]) => a.localeCompare(b));
+  const files = [...node.files].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+
+  return (
+    <>
+      {dirs.map(([name, child]) => {
+        const path = prefix ? `${prefix}/${name}` : name;
+        const isClosed = closed.has(path);
+        return (
+          <div key={path}>
+            <div
+              className={`row dir d${Math.min(depth + 1, 3)}${isClosed ? '' : ' open'}`}
+              onClick={() => toggle(path)}
+              role="treeitem"
+              tabIndex={0}
+              onKeyDown={(e) => e.key === 'Enter' && toggle(path)}
+            >
+              <span className="chev">▶</span>
+              <span className="name">{name}</span>
+            </div>
+            {!isClosed ? (
+              <DirRows node={child} prefix={path} depth={depth + 1} closed={closed} toggle={toggle}>
+                {children}
+              </DirRows>
+            ) : null}
+          </div>
+        );
+      })}
+      {files.map((file) => children(file.path, depth))}
+    </>
+  );
+}
+
 export default function Sidebar({
   files,
   activePath,
@@ -116,7 +167,7 @@ export default function Sidebar({
   }, [creating]);
 
   const paths = Object.keys(files || {}).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
-  const dirs = [...new Set(paths.map(dirName).filter(Boolean))].sort();
+  const tree = buildTree(paths);
 
   const submit = () => {
     const path = draft.trim();
@@ -125,13 +176,26 @@ export default function Sidebar({
     if (path) onCreate(path);
   };
 
-  const toggleDir = (dir) =>
+  const toggle = (dir) =>
     setClosed((prev) => {
       const next = new Set(prev);
       if (next.has(dir)) next.delete(dir);
       else next.add(dir);
       return next;
     });
+
+  const renderFile = (path, depth) => (
+    <FileRow
+      key={path}
+      path={path}
+      depth={depth}
+      active={path === activePath}
+      modified={modifiedPaths.has(path)}
+      onOpen={onOpen}
+      onDelete={onDelete}
+      onRename={onRename}
+    />
+  );
 
   return (
     <aside className="sidebar" aria-label="Project files">
@@ -151,7 +215,7 @@ export default function Sidebar({
             <input
               ref={inputRef}
               value={draft}
-              placeholder="helpers.py"
+              placeholder="lib/helpers.py"
               onChange={(e) => setDraft(e.target.value)}
               onBlur={submit}
               onKeyDown={(e) => {
@@ -167,46 +231,9 @@ export default function Sidebar({
 
         {paths.length === 0 && !creating ? <div className="tree-empty">no files yet</div> : null}
 
-        {dirs.map((dir) => {
-          const inDir = paths.filter((p) => dirName(p) === dir || p.startsWith(`${dir}/`));
-          const isClosed = closed.has(dir);
-          return (
-            <div key={dir}>
-              <div className={`row dir d1${isClosed ? '' : ' open'}`} onClick={() => toggleDir(dir)}>
-                <span className="chev">▶</span>
-                <span className="name">{dir}</span>
-              </div>
-              {!isClosed &&
-                inDir.map((path) => (
-                  <FileRow
-                    key={path}
-                    path={path}
-                    depth={1}
-                    active={path === activePath}
-                    modified={modifiedPaths.has(path)}
-                    onOpen={onOpen}
-                    onDelete={onDelete}
-                    onRename={onRename}
-                  />
-                ))}
-            </div>
-          );
-        })}
-
-        {paths
-          .filter((p) => !dirName(p))
-          .map((path) => (
-            <FileRow
-              key={path}
-              path={path}
-              depth={0}
-              active={path === activePath}
-              modified={modifiedPaths.has(path)}
-              onOpen={onOpen}
-              onDelete={onDelete}
-              onRename={onRename}
-            />
-          ))}
+        <DirRows node={tree} prefix="" depth={0} closed={closed} toggle={toggle}>
+          {renderFile}
+        </DirRows>
       </div>
 
       <div className="sb-foot">

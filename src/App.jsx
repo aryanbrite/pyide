@@ -442,20 +442,10 @@ export default function App() {
         append('ok', `✓ finished in ${(result.ms / 1000).toFixed(2)}s`);
       } else {
         const parsed = parseTraceback(result.error || 'run failed');
-        const seen = new Set();
-        const uniqueFrames = parsed.frames.filter((frame) => {
-          const key = `${frame.file}:${frame.line}`;
-          if (seen.has(key)) return false;
-          seen.add(key);
-          return true;
-        });
-        const list = uniqueFrames.length
-          ? uniqueFrames.map((frame, i) => ({
-              file: frame.file,
-              line: frame.line,
-              fn: frame.fn,
-              message: i === uniqueFrames.length - 1 ? parsed.summary || 'error' : '',
-            }))
+        // One run that raises once is one problem, marked where it actually broke.
+        const failing = parsed.failing;
+        const list = failing
+          ? [{ file: failing.file, line: failing.line, fn: failing.fn, message: parsed.summary || 'error' }]
           : [{ file: current.activePath, line: 0, fn: '', message: parsed.summary || 'run failed' }];
         setProblems(list.filter((p) => p.file));
         errorLineRef.current = parsed.failing ? { file: parsed.failing.file, line: parsed.failing.line } : null;
@@ -893,6 +883,9 @@ export default function App() {
           openRecord(makeRecord(record));
         } else {
           const files = await readZip(await file.arrayBuffer());
+          if (!Object.keys(files).some((path) => path.endsWith('.py'))) {
+            throw new Error('That zip has no .py files in it, so there is nothing to run. Nothing was imported.');
+          }
           const created = await local.createProject({ name: base || 'imported', files });
           openRecord(makeRecord(created));
         }
@@ -1276,6 +1269,7 @@ export default function App() {
             : 'The file goes out of this project. If it is already on GitHub, the next push removes it there too. Your other files are untouched.'
         }
         confirmLabel="delete"
+        note={pendingDelete === '__all__' ? 'projects in this browser only' : 'this project only'}
         onConfirm={async () => {
           if (pendingDelete === '__all__') {
             await local.clearAll();

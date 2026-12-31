@@ -486,7 +486,7 @@ export function SettingsModal({ open, onClose, theme, setTheme, storage, runtime
   );
 }
 
-export function ConfirmDialog({ open, title, message, confirmLabel = 'delete', onConfirm, onClose }) {
+export function ConfirmDialog({ open, title, message, confirmLabel = 'delete', note = '', onConfirm, onClose }) {
   if (!open) return null;
   return (
     <Modal
@@ -494,7 +494,7 @@ export function ConfirmDialog({ open, title, message, confirmLabel = 'delete', o
       onClose={onClose}
       footer={
         <div className="modal-foot">
-          <span className="note">this cannot be undone</span>
+          {note ? <span className="note">{note}</span> : null}
           <span className="spacer" />
           <button className="btn-line" onClick={onClose}>cancel</button>
           <button

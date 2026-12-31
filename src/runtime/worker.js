@@ -130,6 +130,16 @@ async function run({ id, files, mainFile, stdin }) {
     const code = files?.[mainFile];
     if (typeof code !== 'string') throw new Error(`Cannot find ${mainFile} in this project.`);
 
+    // Like `python path/to/main.py`: the script's own folder goes first on
+    // sys.path, so sibling and package imports resolve.
+    const mainDir = mainFile.includes('/') ? mainFile.slice(0, mainFile.lastIndexOf('/')) : '.';
+    pyodide.runPython(`
+import sys as _sys
+_p = ${JSON.stringify(mainDir)}
+if _p not in _sys.path:
+    _sys.path.insert(0, _p)
+`);
+
     await pyodide.runPythonAsync(code, { filename: mainFile });
     post({ type: 'result', id, ok: true, ms: Math.round(performance.now() - started) });
   } catch (err) {

@@ -87,6 +87,12 @@ export function GithubModal({
   }, [open, account, project?.github?.owner, project?.github?.repo, project?.name]);
 
   useEffect(() => {
+    if (!open || !result?.links || !account || !repoName.trim()) return;
+    setTarget(`${account.login}/${repoName.trim()}`);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [result]);
+
+  useEffect(() => {
     if (open && account && onRefreshRepos && (!repos || repos.length === 0)) {
       onRefreshRepos().catch(() => {});
     }
@@ -146,6 +152,9 @@ export function GithubModal({
               <label htmlFor="target">where it goes</label>
               <select id="target" value={target} onChange={(e) => setTarget(e.target.value)}>
                 <option value="new">create a new repository</option>
+                {target !== 'new' && !(repos || []).some((repo) => repo.fullName === target) ? (
+                  <option value={target}>{target}</option>
+                ) : null}
                 {(repos || []).map((repo) => (
                   <option key={repo.fullName} value={repo.fullName}>
                     {repo.fullName} · {repo.private ? 'private' : 'public'}

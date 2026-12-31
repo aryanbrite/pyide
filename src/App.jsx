@@ -238,7 +238,11 @@ export default function App() {
   }, [wrap]);
 
   useEffect(() => {
-    const onResize = () => setIsMobile(window.innerWidth <= 860);
+    const onResize = () => {
+      const narrow = window.innerWidth <= 860;
+      setIsMobile(narrow);
+      if (narrow) setNavOpen(false);
+    };
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
   }, []);
@@ -673,12 +677,17 @@ export default function App() {
             private: isPrivate,
             description: `${current.name} — a Python project from pyide`,
             create: true,
+            autoInit: false,
           });
           repo = ensured.repo;
         }
 
         const branch = repo.defaultBranch || 'main';
         const state = gh.state.get(targetOwner, repo.name, branch);
+        // First push to a repo that already has commits: base on its head instead
+        // of pretending the repo is empty, which would look like a conflict.
+        const head = state?.commitSha ? null : await gh.sync.head(targetOwner, repo.name, branch);
+        const baseSha = state?.commitSha || head || undefined;
 
         const result = await gh.pushProject({
           owner: targetOwner,
@@ -686,7 +695,7 @@ export default function App() {
           branch,
           files: current.files,
           message: message || `save ${current.name}`,
-          baseSha: state?.commitSha,
+          baseSha,
           onWorkflowError: 'skip',
           author: account?.login
             ? { name: account.name || account.login, email: `${account.login}@users.noreply.github.com` }

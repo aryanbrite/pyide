@@ -930,6 +930,55 @@ export function createGitHubSync(cfg = {}) {
     return { entries: out, truncated: true };
   }
 
+  const encodePath = (path) => path.split('/').map(encodeURIComponent).join('/');
+
+  /**
+   * GitHub refuses every Git Data write (blobs, trees, commits, refs) with 409
+   * "Git Repository is empty." until a repository has its first commit. So a push
+   * to a freshly created repo has to seed that commit through the contents API,
+   * which does not need the object database to exist yet. One file is enough to
+   * create the branch; the rest of the project follows in the normal push.
+   *
+   * Returns { sha, branch, path } or null when there is nothing to seed.
+   */
+  async function bootstrapEmptyRepo(owner, name, branch, files, message, opts = {}) {
+    if (!files.length) return null;
+    const readme = files.find((file) => file.path.toLowerCase() === 'readme.md');
+    const smallest = [...files].sort((a, b) => a.size - b.size)[0];
+    // Never seed a workflow file: a token without workflow scope could not create it.
+    const plain = files.filter((file) => !file.path.startsWith('.github/workflows/')).sort((a, b) => a.size - b.size)[0];
+    const seed = readme || plain || smallest;
+    const body = { message, content: toBase64(seed.bytes) };
+
+    const put = (extra) => request(`${repoPath(owner, name)}/contents/${encodePath(seed.path)}`, {
+      method: 'PUT', body: { ...body, ...extra }, signal: opts.signal,
+    });
+
+    let res;
+    let usedFallback = false;
+    try {
+      res = await put({ branch });
+    } catch (err) {
+      // A repo whose default branch is not the one asked for: let GitHub pick it, then adopt it.
+      if (!(err instanceof GitHubValidationError || err instanceof GitHubNotFoundError)) throw err;
+      log.warn('[github-sync] bootstrap on the requested branch failed; using the default branch', { status: err.status });
+      res = await put({});
+      usedFallback = true;
+    }
+    const sha = res && res.commit && res.commit.sha;
+    if (!sha) throw new GitHubError('GitHub did not return a commit for the first file.', { code: 'bootstrap_failed', details: res });
+
+    let effectiveBranch = branch;
+    if (usedFallback) {
+      try {
+        const repo = await request(repoPath(owner, name), { signal: opts.signal });
+        if (repo && repo.default_branch) effectiveBranch = repo.default_branch;
+      } catch { /* keep the requested branch */ }
+    }
+    log.debug('[github-sync] seeded the first commit', { path: seed.path, sha, branch: effectiveBranch });
+    return { sha, branch: effectiveBranch, path: seed.path };
+  }
+
   async function createBlob(owner, name, file, opts = {}) {
     const binary = file.binary === true || (file.binary !== false && looksBinary(file.bytes));
     const body = binary
@@ -1020,7 +1069,7 @@ export function createGitHubSync(cfg = {}) {
    */
   async function pushProject(opts = {}) {
     const { owner, name } = opts;
-    const branch = opts.branch || 'main';
+    let branch = opts.branch || 'main';
     const message = (opts.message || 'Update from the browser IDE').trim();
     const files = normalizeFiles(opts.files);
     if (!files.length && !opts.deleteMissing) {
@@ -1040,7 +1089,17 @@ export function createGitHubSync(cfg = {}) {
       );
     }
 
-    const headSha = await headRef(owner, name, branch, { signal: opts.signal });
+    let headSha = await headRef(owner, name, branch, { signal: opts.signal });
+
+    /* An empty repo has no object database yet: seed one commit first. */
+    let bootstrapped = null;
+    if (!headSha && prepared.length) {
+      bootstrapped = await bootstrapEmptyRepo(owner, name, branch, prepared, message, opts);
+      if (bootstrapped) {
+        headSha = bootstrapped.sha;
+        branch = bootstrapped.branch || branch;
+      }
+    }
 
     /* Conflict check before anything is uploaded. */
     let force = opts.force === true || opts.onConflict === 'overwrite';
@@ -1081,9 +1140,11 @@ export function createGitHubSync(cfg = {}) {
     const created = [];
     const updated = [];
     const unchanged = [];
+    const seededPath = bootstrapped ? bootstrapped.path : null;
     for (const file of prepared) {
       const remote = remoteByPath.get(file.path);
-      if (!remote) created.push(file);
+      if (file.path === seededPath) created.push(file);
+      else if (!remote) created.push(file);
       else if (remote.sha === file.sha) unchanged.push(file.path);
       else updated.push(file);
     }
@@ -1093,12 +1154,16 @@ export function createGitHubSync(cfg = {}) {
       for (const path of remoteByPath.keys()) if (!localPaths.has(path)) deleted.push(path);
     }
 
-    if (!created.length && !updated.length && !deleted.length) {
+    const realChanges = created.filter((file) => file.path !== seededPath).length + updated.length + deleted.length;
+    if (!realChanges) {
       return {
         owner, name, branch, commitSha: headSha, noop: true,
-        created: [], updated: [], deleted: [], unchanged,
+        created: bootstrapped ? [bootstrapped.path] : [], updated: [], deleted: [], unchanged,
         files: prepared.length, htmlUrl: `https://github.com/${owner}/${name}`,
-        message: 'Nothing changed; no commit was created.',
+        bootstrap: bootstrapped ? { sha: bootstrapped.sha, path: bootstrapped.path } : null,
+        message: bootstrapped
+          ? 'The repository was empty, so its first commit holds the seeded file and nothing else was needed.'
+          : 'Nothing changed; no commit was created.',
         rateLimit: state.rateLimit,
       };
     }
@@ -1163,6 +1228,18 @@ export function createGitHubSync(cfg = {}) {
       if (workflowBlocked && opts.onWorkflowError === 'skip') {
         const droppedPaths = treeEntries.filter((entry) => entry.path.startsWith('.github/workflows/')).map((entry) => entry.path);
         const withoutWorkflows = treeEntries.filter((entry) => !entry.path.startsWith('.github/workflows/'));
+        if (!withoutWorkflows.length) {
+          // The only thing to push was a workflow file: do not leave an empty commit behind.
+          return {
+            owner, name, branch, commitSha: headSha, noop: true,
+            created: [], updated: [], deleted: [], unchanged,
+            files: prepared.length, htmlUrl: `https://github.com/${owner}/${name}`,
+            bootstrap: bootstrapped ? { sha: bootstrapped.sha, path: bootstrapped.path } : null,
+            message: `${droppedPaths.length} workflow file(s) were left out for lack of scope; nothing else changed.`,
+            droppedWorkflows: droppedPaths.length,
+            rateLimit: state.rateLimit,
+          };
+        }
         log.warn('[github-sync] retrying without .github/workflows files');
         commit = await push(withoutWorkflows);
         return finalize(commit, { droppedWorkflows: droppedPaths.length, droppedPaths });
@@ -1170,6 +1247,11 @@ export function createGitHubSync(cfg = {}) {
       if (workflowBlocked) {
         err.hint = 'Pushing .github/workflows files needs the workflow scope (classic token) or Workflows: write (fine-grained). '
           + 'Add the scope, or push with onWorkflowError: "skip" to leave those files out.';
+      }
+      if (err instanceof GitHubConflictError && /empty/i.test(err.message) && !opts._afterBootstrap && prepared.length) {
+        log.warn('[github-sync] git data refused on an empty repo; seeding a first commit and retrying once');
+        await bootstrapEmptyRepo(owner, name, branch, prepared, message, opts).catch(() => null);
+        return pushProject({ ...opts, _afterBootstrap: true });
       }
       if (err instanceof GitHubValidationError && /fast forward|non-fast-forward/i.test(err.message)) {
         throw new GitHubConflictError(
@@ -1195,6 +1277,7 @@ export function createGitHubSync(cfg = {}) {
       return {
         owner, name, branch,
         commitSha: commitResult.sha,
+        bootstrap: bootstrapped ? { sha: bootstrapped.sha, path: bootstrapped.path } : null,
         noop: false,
         created: kept(created.map((f) => f.path)),
         updated: kept(updated.map((f) => f.path)),

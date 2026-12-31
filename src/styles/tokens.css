@@ -1,0 +1,139 @@
+/* pyide design tokens
+   Import once at the top of the app stylesheet: @import "./tokens.css";
+   Everything below is a custom property. No selectors beyond :root and ::selection.
+
+   Contrast, measured against --c-bg / --c-surface-2:
+     --c-text      15.9 / 14.6
+     --c-text-2     9.6 /  8.8
+     --c-muted      5.1 /  4.5   secondary text, the floor for anything read
+     --c-muted-2    5.9 /  5.1   text sitting on surface-3 (count pills, chips)
+     --c-dim        5.2 /  4.6   tertiary text: line numbers, hints, timings
+     --c-faint      3.2 /  2.8   NOT text. dividers, disabled glyphs, decoration only
+   Anything a person reads uses muted or dim. Nothing readable sits on faint. */
+
+:root {
+  /* ---- surfaces (dark base, faint violet cast, never pure black) ---- */
+  --c-bg:            #100e16;
+  --c-bg-chrome:     #15121d;
+  --c-surface:       #1a1622;
+  --c-surface-2:     #201b2a;
+  --c-surface-3:     #272132;
+  --c-surface-glass: rgba(28, 23, 38, 0.78);
+
+  /* ---- lines ---- */
+  --c-line:          #2c2438;
+  --c-line-soft:     #221c2c;
+  --c-line-strong:   #3a3049;
+
+  /* ---- text ---- */
+  --c-text:          #f4edf7;
+  --c-text-2:        #c6b9d2;
+  --c-muted:         #8b7f9b;
+  --c-dim:           #8d80a0;
+  --c-muted-2:       #948aa4;   /* text on surface-3 pills: 4.8 on #272132 */
+  --c-faint:         #6a6079;   /* decorative only, never body text */
+
+  /* ---- accents ---- */
+  --c-pink:          #ff9ecb;
+  --c-pink-deep:     #ff77b0;
+  --c-pink-soft:     rgba(255, 158, 203, 0.12);
+  --c-lilac:         #b79cff;
+  --c-mint:          #9defc4;
+  --c-amber:         #ffd79a;
+  --c-red:           #ff8b9c;
+  --c-blue:          #8fc6ff;
+
+  /* ---- semantic ---- */
+  --c-accent:        var(--c-pink);
+  --c-accent-hover:  var(--c-pink-deep);
+  --c-accent-ink:    #24101c;           /* text on a pink fill */
+  --c-focus:         rgba(255, 158, 203, 0.45);
+  --c-ok:            var(--c-mint);
+  --c-warn:          var(--c-amber);
+  --c-danger:        var(--c-red);
+
+  /* ---- syntax ---- */
+  --syn-kw:          #ff9ecb;
+  --syn-fn:          #b79cff;
+  --syn-str:         #9defc4;
+  --syn-num:         #ffd79a;
+  --syn-com:         #8d80a0;   /* 5.2:1 on base, still reads as a comment */
+  --syn-op:          #d9cfe6;
+  --syn-self:        #8fc6ff;
+  --syn-decorator:   #ffb38a;
+
+  /* ---- type ----
+     UI chrome is monospace too. There are two text sizes and no more:
+     12px for everything a person reads or clicks, 13px for code. The old
+     10px and 11px steps are gone on purpose; if something needs to feel
+     smaller, use colour and weight, not size. */
+  --font-mono: "JetBrains Mono", "IBM Plex Mono", ui-monospace, "SF Mono", SFMono-Regular, Menlo, "DejaVu Sans Mono", Consolas, monospace;
+  --font-ui: var(--font-mono);
+  --fs-xs:  12px;                       /* every word in the chrome: labels,
+                                           hints, buttons, tabs, status bar */
+  --fs-md:  13px;                       /* code */
+  --fs-lg:  15px;
+  --fs-xl:  20px;
+  --fs-2xl: 26px;
+  --lh-code: 1.65;
+  --lh-ui:   1.4;
+  --fw-regular: 400;
+  --fw-medium:  500;
+  --fw-bold:    700;
+  --tracking-tight: -0.01em;
+  --tracking-wide:  0.06em;
+
+  /* ---- space (4px base) ---- */
+  --s-1: 4px;
+  --s-2: 8px;
+  --s-3: 12px;
+  --s-4: 16px;
+  --s-5: 20px;
+  --s-6: 24px;
+  --s-8: 32px;
+  --s-10: 40px;
+  --s-12: 48px;
+
+  /* ---- radii ---- */
+  --r-xs: 4px;
+  --r-sm: 6px;
+  --r-md: 8px;
+  --r-lg: 12px;
+  --r-xl: 16px;
+  --r-pill: 999px;
+
+  /* ---- elevation / glow ---- */
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --shadow-2: 0 8px 24px rgba(0, 0, 0, 0.45);
+  --shadow-3: 0 24px 64px rgba(0, 0, 0, 0.55);
+  --glow-pink: 0 0 0 1px rgba(255, 158, 203, 0.35), 0 0 24px rgba(255, 119, 176, 0.22);
+
+  /* ---- motion ---- */
+  --t-fast: 90ms;
+  --t-base: 160ms;
+  --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+
+  /* ---- app metrics ---- */
+  --h-header: 44px;
+  --h-status: 30px;
+  --w-sidebar: 232px;
+  --h-tabs: 36px;
+  --h-console: 208px;
+  --tap: 44px;                          /* minimum touch target below 860px */
+}
+
+/* ---- fonts: ship a woff2, do not rely on the stack ----
+   The stack above resolves to SF Mono on his Mac, Segoe UI Mono on Windows,
+   Roboto Mono or DejaVu on Android, and something else again in a Linux CI
+   screenshot. That moves every glyph's advance width, so the code gutter, the
+   tab widths and the console columns shift between his machine and a phone.
+   Recommendation: self-host JetBrains Mono woff2, weights 400/500/700, latin
+   subset, three files around 25 KB each, declared with font-display: swap and
+   preloaded. It is OFL, so it can ship in the repo and in the template.
+   If that is skipped, keep --font-mono as written and accept the drift; do not
+   set explicit ch-based widths anywhere in the layout. */
+
+::selection {
+  background: rgba(255, 158, 203, 0.28);
+  color: #fff;
+}

@@ -120,6 +120,7 @@ export function GithubModal({
       <div className="seg">
         <button className={tab === 'push' ? 'on' : ''} onClick={() => setTab('push')}>push</button>
         <button className={tab === 'connect' ? 'on' : ''} onClick={() => setTab('connect')}>connect</button>
+        <button className={tab === 'device' ? 'on' : ''} onClick={() => setTab('device')}>device code</button>
       </div>
 
       {tab === 'push' ? (
@@ -296,6 +297,37 @@ export function GithubModal({
             >
               {busy ? 'pushing…' : 'push →'}
             </button>
+          </div>
+        </>
+      ) : tab === 'device' ? (
+        <>
+          <div className="modal-body">
+            <p style={{ margin: 0, color: 'var(--c-muted)', fontSize: 'var(--fs-xs)', lineHeight: 1.7 }}>
+              Signing in with a code on github.com is nicer than pasting a token, and it needs one thing this page does not
+              have: a server to forward two requests.
+            </p>
+            <div className="callout">
+              GitHub's device endpoints live on <code>github.com</code>, which sends no CORS header, so a browser tab cannot
+              read the reply. <code>api.github.com</code> does send one, which is why everything else works from here.
+            </div>
+            <div className="field">
+              <label>what it would take</label>
+              <ol className="steps" style={{ margin: 0, paddingLeft: 18, color: 'var(--c-muted)', fontSize: 'var(--fs-xs)', lineHeight: 1.9 }}>
+                <li>register an OAuth app with device flow enabled</li>
+                <li>deploy the 40-line proxy included in the module</li>
+                <li>set the client id and proxy URL on this deployment</li>
+              </ol>
+            </div>
+            <div className="callout ok">
+              {deviceFlowAvailable
+                ? 'This deployment is configured, so the code flow is available.'
+                : 'Not configured here, so the token tab is the working path.'}
+            </div>
+          </div>
+          <div className="modal-foot">
+            <span className="note">no password is ever typed into this page</span>
+            <span className="spacer" />
+            <button className="btn-line" onClick={onClose}>close</button>
           </div>
         </>
       ) : (

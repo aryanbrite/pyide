@@ -663,3 +663,39 @@
   border-radius: 50%;
   background: var(--c-red);
 }
+
+/* ================= header overflow menu (phone) ================= */
+.nav-menu { display: none; }
+.menu-scrim { position: fixed; inset: 0; z-index: 50; }
+.hdr-menu {
+  position: fixed; top: calc(var(--h-header) + 4px); right: 8px;
+  z-index: 51;
+  min-width: 190px;
+  display: grid;
+  padding: 6px;
+  background: var(--c-surface);
+  border: 1px solid var(--c-line);
+  border-radius: var(--r-md);
+  box-shadow: var(--shadow-3);
+}
+.hdr-menu button {
+  display: flex; align-items: center; gap: 8px;
+  height: 44px; padding: 0 10px;
+  border-radius: var(--r-sm);
+  color: var(--c-text-2); font-size: var(--fs-xs);
+  text-align: left;
+}
+.hdr-menu button:hover { background: var(--c-surface-2); color: var(--c-text); }
+
+/* ================= phone touch targets in tree + console ================= */
+@media (max-width: 860px) {
+  .nav-menu { display: inline-flex; }
+  .sb-head .acts button { width: 44px; height: 44px; }
+  .sb-head { height: 48px; }
+  .row { height: 44px; }
+  .row .row-btn, .row .del, .row .rename { width: 44px; height: 44px; opacity: 1; }
+  .con-right button { min-width: 44px; min-height: 44px; }
+  .console { grid-template-rows: 48px 1fr; }
+  .tabs .add { min-width: 44px; min-height: 44px; }
+  .ghost-card { min-height: 44px; }
+}

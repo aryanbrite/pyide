@@ -16,6 +16,7 @@ import { createProjectLock } from './storage/tabLock.js';
 import { tabId } from './lib/tabId.js';
 import { normalizePath, isValidPath, dirName } from './lib/paths.js';
 import { parseTraceback, tracebackRows } from './lib/errors.js';
+import { readZip } from './lib/zipread.js';
 import { runShortcut, paletteShortcut } from './lib/platform.js';
 import { STARTER_FILES, EMPTY_FILES, projectNameFromDate } from './state/starter.js';
 import { filesFor } from './state/templates.js';
@@ -90,6 +91,10 @@ function parseRepoInput(input) {
 export default function App() {
   const [booted, setBooted] = useState(false);
   const [bootError, setBootError] = useState('');
+  const [shareState, setShareState] = useState(() => {
+    const repo = new URLSearchParams(location.search).get('repo');
+    return repo ? { repo, loading: true, error: '' } : null;
+  });
   const [storeInfo, setStoreInfo] = useState(null);
   const [doc, setDoc] = useState(null);
   const [dirty, setDirty] = useState(false);
@@ -145,6 +150,7 @@ export default function App() {
   const runRef = useRef(() => {});
   const errorLineRef = useRef(null);
   const persistenceAskedRef = useRef(false);
+  const importRef = useRef(null);
 
   docRef.current = doc;
 
@@ -190,6 +196,13 @@ export default function App() {
         const projects = await local.listProjects();
         if (cancelled) return;
 
+        if (shareState) {
+          // A share link decides which project opens; do not open a local one
+          // underneath it, or a failed link silently shows someone else's work.
+          setBooted(true);
+          return;
+        }
+
         let chosenId = projects[0]?.id;
         if (!projects.length) {
           const created = await local.createProject({ name: projectNameFromDate(), files: STARTER_FILES });
@@ -225,6 +238,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
@@ -264,6 +278,10 @@ export default function App() {
     const path = activePathRef.current;
     if (!path) return;
     setDoc((prev) => (prev ? { ...prev, files: { ...prev.files, [path]: text } } : prev));
+    // Straight to the store: autosave() mirrors the text into the synchronous
+    // localStorage journal, so a tab killed inside the debounce loses nothing.
+    const projectId = docRef.current?.id;
+    if (projectId) local.autosaveFile(projectId, path, text);
     setModified((prev) => {
       if (prev.has(path)) return prev;
       const next = new Set(prev);
@@ -343,6 +361,24 @@ export default function App() {
     return () => clearTimeout(timer);
   }, [doc, booted, toast]);
 
+  /* ---------------- flush the journal when the page goes away ---------------- */
+  useEffect(() => {
+    const flush = () => {
+      local.flushJournal();
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') flush();
+    };
+    window.addEventListener('pagehide', flush);
+    window.addEventListener('beforeunload', flush);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.removeEventListener('pagehide', flush);
+      window.removeEventListener('beforeunload', flush);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, []);
+
   /* ---------------- one editor per project ---------------- */
   useEffect(() => {
     if (!doc?.id) return;
@@ -406,12 +442,19 @@ export default function App() {
         append('ok', `✓ finished in ${(result.ms / 1000).toFixed(2)}s`);
       } else {
         const parsed = parseTraceback(result.error || 'run failed');
-        const list = parsed.frames.length
-          ? parsed.frames.map((frame, i) => ({
+        const seen = new Set();
+        const uniqueFrames = parsed.frames.filter((frame) => {
+          const key = `${frame.file}:${frame.line}`;
+          if (seen.has(key)) return false;
+          seen.add(key);
+          return true;
+        });
+        const list = uniqueFrames.length
+          ? uniqueFrames.map((frame, i) => ({
               file: frame.file,
               line: frame.line,
               fn: frame.fn,
-              message: i === parsed.frames.length - 1 ? parsed.summary || 'error' : '',
+              message: i === uniqueFrames.length - 1 ? parsed.summary || 'error' : '',
             }))
           : [{ file: current.activePath, line: 0, fn: '', message: parsed.summary || 'run failed' }];
         setProblems(list.filter((p) => p.file));
@@ -738,12 +781,20 @@ export default function App() {
         try {
           const repo = await gh.repos.get(parsed.owner, parsed.name);
           branch = repo?.defaultBranch;
-        } catch {
-          /* public repo with no token: pull from the default branch guess */
+        } catch (err) {
+          if (err?.status === 404 || err?.name === 'GitHubNotFoundError') {
+            const missing = new Error(
+              'That repository does not exist, or it is private. A share link only opens public repositories.',
+            );
+            missing.name = 'GitHubNotFoundError';
+            missing.status = 404;
+            throw missing;
+          }
+          throw err;
         }
 
         const pulled = await gh.pullProject({ owner: parsed.owner, name: parsed.name, branch });
-        if (!pulled.files.length) throw new Error('That repository has no files to open.');
+        if (!pulled.files.length) throw new Error('That repository opened, but it has no text files to show.');
 
         const files = {};
         for (const file of pulled.files) files[file.path] = file.text;
@@ -830,17 +881,54 @@ export default function App() {
     }
   }, [toast]);
 
-  /* share links open a project straight away */
+  const importFile = useCallback(
+    async (file) => {
+      if (!file) return;
+      try {
+        const base = file.name.replace(/\.(zip|json)$/i, '');
+        if (/\.json$/i.test(file.name)) {
+          const data = JSON.parse(await file.text());
+          const imported = await local.importJson(data, { name: base || 'imported' });
+          const record = await local.openProject(imported.id);
+          openRecord(makeRecord(record));
+        } else {
+          const files = await readZip(await file.arrayBuffer());
+          const created = await local.createProject({ name: base || 'imported', files });
+          openRecord(makeRecord(created));
+        }
+        toast('Project imported', 'ok');
+      } catch (err) {
+        toast(err?.message || 'That file could not be imported', 'error');
+      }
+    },
+    [openRecord, toast],
+  );
+
+  /* share links: the link owns what opens, and a failure says so */
   useEffect(() => {
-    if (!booted) return;
-    const params = new URLSearchParams(location.search);
-    const repo = params.get('repo');
-    if (!repo) return;
-    const parsed = parseRepoInput(repo);
-    if (!parsed) return;
-    pull(`${parsed.owner}/${parsed.name}`).catch((err) => toast(err.message || 'Could not open that repo', 'error'));
+    if (!booted || !shareState || !shareState.loading) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        await pull(shareState.repo);
+        if (!cancelled) setShareState(null);
+      } catch (err) {
+        if (cancelled) return;
+        const notFound = err?.name === 'GitHubNotFoundError' || err?.status === 404;
+        setShareState({
+          repo: shareState.repo,
+          loading: false,
+          error: notFound
+            ? 'That repository does not exist, or it is private. A share link only opens public repositories.'
+            : err?.message || 'That link could not be opened.',
+        });
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [booted]);
+  }, [booted, shareState?.repo, shareState?.loading]);
 
   /* reconnect with a stored token */
   useEffect(() => {
@@ -921,6 +1009,7 @@ export default function App() {
       { id: 'github', label: 'github: push or open', run: () => setGithubOpen(true) },
       { id: 'share', label: 'copy a share link', run: () => share() },
       { id: 'export', label: 'download a zip of this project', run: () => exportZip() },
+      { id: 'import', label: 'import a project from a zip or json', run: () => importRef.current?.click() },
       { id: 'wrap', label: `soft wrap: turn ${wrap ? 'off' : 'on'}`, run: () => setWrap((v) => !v) },
       { id: 'clear', label: 'clear output', run: () => { setLines([]); setProblems([]); setElapsed(''); } },
       { id: 'theme', label: `switch to ${theme === 'dark' ? 'light' : 'dark'} theme`, run: () => setTheme((t) => (t === 'dark' ? 'light' : 'dark')) },
@@ -993,6 +1082,7 @@ export default function App() {
           sizeLabel={sizeLabel}
           linkedRepo={doc?.github ? `${doc.github.owner}/${doc.github.repo}` : null}
           onCloseMobile={() => setNavOpen(false)}
+          onImport={() => importRef.current?.click()}
         />
         {isMobile && navOpen ? <div className="scrim" onClick={() => setNavOpen(false)} /> : null}
 
@@ -1028,7 +1118,39 @@ export default function App() {
               <div ref={hostRef} style={{ height: '100%' }} />
             </div>
 
-            {!activePath ? (
+            {!activePath && shareState ? (
+              <div className="empty">
+                <div className="empty-in">
+                  <div className="spark">↗</div>
+                  <h2>{shareState.loading ? 'opening the shared project' : 'that link did not open'}</h2>
+                  <p style={{ wordBreak: 'break-word' }}>
+                    {shareState.loading ? shareState.repo : shareState.error}
+                  </p>
+                  {!shareState.loading ? (
+                    <div className="empty-acts">
+                      <button
+                        className="btn-solid"
+                        onClick={() => setShareState({ ...shareState, loading: true, error: '' })}
+                      >
+                        try again
+                      </button>
+                      <button
+                        className="btn-line"
+                        onClick={() => {
+                          history.replaceState({}, '', location.pathname);
+                          setShareState(null);
+                          location.reload();
+                        }}
+                      >
+                        start a local project
+                      </button>
+                    </div>
+                  ) : null}
+                </div>
+              </div>
+            ) : null}
+
+            {!activePath && !shareState ? (
               <Empty
                 hasFiles={hasFiles}
                 files={files}
@@ -1076,6 +1198,18 @@ export default function App() {
           </div>
         </section>
       </div>
+
+      <input
+        ref={importRef}
+        type="file"
+        accept=".zip,.json"
+        style={{ display: 'none' }}
+        onChange={(event) => {
+          const file = event.target.files?.[0];
+          event.target.value = '';
+          importFile(file);
+        }}
+      />
 
       <StatusBar
         runtimeState={runtimeState}
@@ -1139,7 +1273,7 @@ export default function App() {
         message={
           pendingDelete === '__all__'
             ? 'Every project saved in this browser is removed. Anything you pushed to GitHub stays there.'
-            : 'The file goes out of this project. If it is already on GitHub, the next push removes it there too.'
+            : 'The file goes out of this project. If it is already on GitHub, the next push removes it there too. Your other files are untouched.'
         }
         confirmLabel="delete"
         onConfirm={async () => {

@@ -104,6 +104,35 @@ export async function saveProject(doc) {
   return { written: writes.length, removed: removals.length };
 }
 
+/**
+ * Write one file through the module's autosave, which mirrors the text into the
+ * synchronous localStorage crash journal. Call this on every keystroke: it is
+ * the layer that survives a tab being killed mid-debounce.
+ */
+export async function autosaveFile(projectId, path, content) {
+  const store = await getStore();
+  store.autosave(projectId, path, content);
+  const map = known.get(projectId) || empty();
+  map.set(path, content ?? '');
+  known.set(projectId, map);
+}
+
+/** Push the journal to IndexedDB right now, synchronously where the module allows. */
+export async function flushJournal() {
+  try {
+    const store = await getStore();
+    store.flushJournalNow?.();
+    await store.flushAutosave?.();
+  } catch {
+    /* a closed or blocked store must not break the page going away */
+  }
+}
+
+export async function createFolder(projectId, path) {
+  const store = await getStore();
+  return store.createFolder(projectId, path);
+}
+
 export async function renameProject(id, name) {
   const store = await getStore();
   return store.renameProject(id, name);

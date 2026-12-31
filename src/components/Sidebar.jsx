@@ -61,21 +61,29 @@ function FileRow({ path, depth, active, modified, onOpen, onDelete, onRename }) 
       ) : (
         <>
           <span className="name">{baseName(path)}</span>
-          {modified ? (
-            <span className="tag">M</span>
-          ) : (
-            <button
-              className="del"
-              title={`Delete ${baseName(path)}`}
-              aria-label={`Delete ${baseName(path)}`}
-              onClick={(e) => {
-                e.stopPropagation();
-                onDelete(path);
-              }}
-            >
-              ×
-            </button>
-          )}
+          {modified ? <span className="tag">M</span> : null}
+          <button
+            className="row-btn rename"
+            title={`Rename ${baseName(path)}`}
+            aria-label={`Rename ${baseName(path)}`}
+            onClick={(e) => {
+              e.stopPropagation();
+              setRenaming(true);
+            }}
+          >
+            ✎
+          </button>
+          <button
+            className="row-btn del"
+            title={`Delete ${baseName(path)}`}
+            aria-label={`Delete ${baseName(path)}`}
+            onClick={(e) => {
+              e.stopPropagation();
+              onDelete(path);
+            }}
+          >
+            ×
+          </button>
         </>
       )}
     </div>
@@ -96,6 +104,7 @@ export default function Sidebar({
   sizeLabel,
   linkedRepo,
   onCloseMobile,
+  onImport,
 }) {
   const [creating, setCreating] = useState(false);
   const [draft, setDraft] = useState('');
@@ -208,6 +217,9 @@ export default function Sidebar({
         </div>
         <button className="ghost-card" onClick={onBackup} title="Push this project to your GitHub">
           <span className="plus">◈</span> {linkedRepo ? `push to ${linkedRepo}` : 'back up to github'}
+        </button>
+        <button className="ghost-card" onClick={onImport} title="Import a project from a zip or json">
+          <span className="plus">↓</span> import a project
         </button>
       </div>
     </aside>

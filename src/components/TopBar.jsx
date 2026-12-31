@@ -16,6 +16,7 @@ export default function TopBar({
   runShortcut = '⌘↵',
 }) {
   const [editing, setEditing] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
   const [value, setValue] = useState(project?.name || '');
   const inputRef = useRef(null);
 
@@ -107,7 +108,30 @@ export default function TopBar({
         <button className="avatar" onClick={onAvatar} title={account ? `@${account.login}` : 'Connect GitHub'}>
           {account?.avatarUrl ? <img src={account.avatarUrl} alt="" /> : initials}
         </button>
+
+        <button
+          className="btn btn-icon nav-menu"
+          onClick={() => setMenuOpen((v) => !v)}
+          aria-label="more actions"
+          aria-expanded={menuOpen}
+        >
+          ⋯
+        </button>
       </div>
+
+      {menuOpen ? (
+        <>
+          <div className="menu-scrim" onClick={() => setMenuOpen(false)} />
+          <div className="hdr-menu" role="menu">
+            <button role="menuitem" onClick={() => { setMenuOpen(false); onPackages(); }}>▦ packages</button>
+            <button role="menuitem" onClick={() => { setMenuOpen(false); onGithub(); }}>◈ github</button>
+            <button role="menuitem" onClick={() => { setMenuOpen(false); onShare(); }}>↗ share project</button>
+            <button role="menuitem" onClick={() => { setMenuOpen(false); onAvatar(); }}>
+              {account ? `◉ @${account.login}` : '◉ connect github'}
+            </button>
+          </div>
+        </>
+      ) : null}
     </header>
   );
 }
